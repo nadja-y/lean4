@@ -30,6 +30,10 @@ Authors: Leonardo de Moura, Gabriel Ebner, Sebastian Ullrich
 #include "library/util.h"
 #include "githash.h"
 
+#ifdef LEAN_USE_ZSTD
+#include <zstd.h>
+#endif
+
 #ifdef LEAN_WINDOWS
 #include <windows.h>
 #include <io.h>
@@ -241,6 +245,62 @@ extern "C" LEAN_EXPORT object * lean_read_module_data_parts(b_obj_arg ofnames, o
             }
             size_t size = st.st_size;
 
+#ifdef LEAN_USE_ZSTD
+            /* Detect zstd-compressed .olean files by magic number. */
+            uint8_t magic[4];
+            if (size >= 4 && read(fd.get(), magic, 4) == 4
+                && magic[0] == 0x28 && magic[1] == 0xB5 && magic[2] == 0x2F && magic[3] == 0xFD) {
+                lseek(fd.get(), 0, SEEK_SET);
+                char * compressed = static_cast<char *>(malloc(size));
+                if (read(fd.get(), compressed, size) != static_cast<ssize_t>(size)) {
+                    free(compressed);
+                    return io_result_mk_error((sstream() << "failed to read compressed file '" << olean_fn << "'").str());
+                }
+                unsigned long long decompressed_size = ZSTD_getFrameContentSize(compressed, size);
+                if (decompressed_size == ZSTD_CONTENTSIZE_UNKNOWN || decompressed_size == ZSTD_CONTENTSIZE_ERROR) {
+                    free(compressed);
+                    return io_result_mk_error((sstream() << "failed to determine decompressed size of '" << olean_fn << "'").str());
+                }
+                size = static_cast<size_t>(decompressed_size);
+                /* Decompress into a persistent buffer; fd is no longer needed for this file. */
+                char * decompressed = static_cast<char *>(malloc(size));
+                size_t result = ZSTD_decompress(decompressed, size, compressed, st.st_size);
+                free(compressed);
+                if (ZSTD_isError(result)) {
+                    free(decompressed);
+                    return io_result_mk_error((sstream() << "failed to decompress '" << olean_fn << "': " << ZSTD_getErrorName(result)).str());
+                }
+                /* Parse header from decompressed data. */
+                olean_header default_header = {};
+                olean_header header;
+                if (size < sizeof(header)) {
+                    free(decompressed);
+                    return io_result_mk_error((sstream() << "failed to read file '" << olean_fn << "', invalid header").str());
+                }
+                memcpy(&header, decompressed, sizeof(header));
+                if (memcmp(header.marker, default_header.marker, sizeof(header.marker)) != 0) {
+                    free(decompressed);
+                    return io_result_mk_error((sstream() << "failed to read file '" << olean_fn << "', invalid header").str());
+                }
+                if (header.version != default_header.version || header.flags != default_header.flags
+#ifdef LEAN_CHECK_OLEAN_VERSION
+                    || strncmp(header.githash, LEAN_GITHASH, sizeof(header.githash)) != 0
+#endif
+                ) {
+                    free(decompressed);
+                    return io_result_mk_error((sstream() << "failed to read file '" << olean_fn << "', incompatible header").str());
+                }
+                char * base_addr = reinterpret_cast<char *>(header.base_addr);
+#ifdef LEAN_WINDOWS
+                files.push_back({olean_fn, std::move(fd), h_file, base_addr, size, decompressed, [=]() { free(decompressed); }});
+#else
+                files.push_back({olean_fn, std::move(fd), base_addr, size, decompressed, [=]() { free(decompressed); }});
+#endif
+                continue;
+            }
+            lseek(fd.get(), 0, SEEK_SET);
+#endif
+
             olean_header default_header = {};
             olean_header header;
             if (read(fd.get(), &header, sizeof(header)) != sizeof(header)
@@ -272,6 +332,7 @@ extern "C" LEAN_EXPORT object * lean_read_module_data_parts(b_obj_arg ofnames, o
     // now try mmapping *all* files
     bool is_mmap = true;
     for (auto & file : files) {
+        if (file.m_buffer) { is_mmap = false; break; }
         std::string const & olean_fn = file.m_fname;
         char * base_addr = file.m_base_addr;
         try {
@@ -332,10 +393,18 @@ extern "C" LEAN_EXPORT object * lean_read_module_data_parts(b_obj_arg ofnames, o
         for (auto & file : files) {
             std::string const & olean_fn = file.m_fname;
             try {
-                file.m_buffer = big_buffer + (file.m_base_addr - files[0].m_base_addr);
-                if (read(file.m_fd.get(), file.m_buffer, file.m_size) != static_cast<ssize_t>(file.m_size)) {
-                    return io_result_mk_error((sstream() << "failed to read file '" << olean_fn << "'").str());
+                char * dest = big_buffer + (file.m_base_addr - files[0].m_base_addr);
+                if (file.m_buffer) {
+                    /* Already decompressed; copy into the contiguous region. */
+                    memcpy(dest, file.m_buffer, file.m_size);
+                    file.m_free_data();
+                    file.m_free_data = {};
+                } else {
+                    if (read(file.m_fd.get(), dest, file.m_size) != static_cast<ssize_t>(file.m_size)) {
+                        return io_result_mk_error((sstream() << "failed to read file '" << olean_fn << "'").str());
+                    }
                 }
+                file.m_buffer = dest;
             } catch (exception & ex) {
                 return io_result_mk_error((sstream() << "failed to read '" << olean_fn << "': " << ex.what()).str());
             }
