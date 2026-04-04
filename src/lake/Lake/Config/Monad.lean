@@ -158,9 +158,9 @@ public def getLeanArgs : m (Array String) :=
 @[inline] public def getAugmentedSharedLibPath  : m SearchPath :=
   (·.augmentedSharedLibPath) <$> getWorkspace
 
-/-- Returns the augmented environment variables set by the context's workspace. -/
-@[inline] public def getAugmentedEnv : m (Array (String × Option String)) :=
-  (·.augmentedEnvVars) <$> getWorkspace
+/-- Returns the augmented environment variables set by the context's workspace, mounting squashfs deps as needed. -/
+@[inline] public def getAugmentedEnv [MonadLiftT IO m] : m (Array (String × Option String)) :=
+  getWorkspace >>= fun ws => ws.resolvedEnvVars
 
 /-- Returns the Lake cache for the environment. -/
 @[inline] public def getLakeCache : m Cache :=

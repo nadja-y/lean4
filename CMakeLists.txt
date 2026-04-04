@@ -77,17 +77,22 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "Emscripten")
 endif()
 
 if(USE_MIMALLOC)
-  ExternalProject_Add(
-    mimalloc
-    PREFIX mimalloc
-    GIT_REPOSITORY https://github.com/microsoft/mimalloc
-    GIT_TAG v2.2.3
-    # just download, we compile it as part of each stage as it is small
-    CONFIGURE_COMMAND ""
-    BUILD_COMMAND ""
-    INSTALL_COMMAND ""
-  )
-  list(APPEND EXTRA_DEPENDS mimalloc)
+  set(MIMALLOC_SOURCE_DIR "" CACHE PATH "Path to pre-fetched mimalloc source")
+  if(MIMALLOC_SOURCE_DIR)
+    # Use pre-fetched source (e.g., from Nix store).
+    file(COPY ${MIMALLOC_SOURCE_DIR}/ DESTINATION ${CMAKE_BINARY_DIR}/mimalloc/src/mimalloc)
+  else()
+    ExternalProject_Add(
+      mimalloc
+      PREFIX mimalloc
+      GIT_REPOSITORY https://github.com/microsoft/mimalloc
+      GIT_TAG v2.2.3
+      CONFIGURE_COMMAND ""
+      BUILD_COMMAND ""
+      INSTALL_COMMAND ""
+    )
+    list(APPEND EXTRA_DEPENDS mimalloc)
+  endif()
 endif()
 
 if(NOT STAGE1_PREV_STAGE)

@@ -13,6 +13,7 @@ public import Lake.Config.FacetConfig
 public import Lake.Config.TargetConfig
 public import Lake.Config.LakeConfig
 meta import Lake.Util.OpaqueType
+import Lake.Util.Squashfs
 import Lean.DocString.Syntax
 
 set_option doc.verso true
@@ -349,6 +350,31 @@ public def augmentedEnvVars (self : Workspace) : Array (String × Option String)
     vars
   else
     vars.push (sharedLibPathEnvVar, some self.augmentedSharedLibPath.toString)
+
+/--
+Resolve the workspace's LEAN_PATH, mounting squashfs images for
+dependencies that ship compressed oleans.
+-/
+public def resolvedLeanPath (self : Workspace) : IO SearchPath := do
+  let mut dirs : SearchPath := []
+  for pkg in self.packages do
+    dirs := (← Lake.ensureOleanDir pkg.leanLibDir) :: dirs
+  return dirs
+
+/-- Like `augmentedEnvVars` but mounts squashfs deps first. -/
+public def resolvedEnvVars (self : Workspace) : IO (Array (String × Option String)) := do
+  let leanPath ← self.resolvedLeanPath
+  let augLeanPath := leanPath ++ self.lakeEnv.leanPath
+  let mut vars := self.lakeEnv.baseVars ++ #[
+    ("LAKE_CACHE_DIR", some self.lakeCache.dir.toString),
+    ("LAKE_ARTIFACT_CACHE", if let some b := self.enableArtifactCache? then toString b else ""),
+    ("LEAN_PATH", some augLeanPath.toString),
+    ("LEAN_SRC_PATH", some self.augmentedLeanSrcPath.toString),
+    ("LEAN_GITHASH", if self.bootstrap then none else some self.lakeEnv.leanGithash),
+    ("PATH", some self.augmentedPath.toString)
+  ]
+  vars := vars.push (sharedLibPathEnvVar, some self.augmentedSharedLibPath.toString)
+  return vars
 
 /-- Remove all packages' build outputs (i.e., delete their build directories). -/
 public def clean (self : Workspace) : IO Unit := do

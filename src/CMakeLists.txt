@@ -103,6 +103,11 @@ option(RUNTIME_STATS "RUNTIME_STATS" OFF)
 option(BSYMBOLIC "Link with -Bsymbolic to reduce call overhead in shared libraries (Linux)" ON)
 option(USE_GMP "USE_GMP" ON)
 option(USE_MIMALLOC "use mimalloc" ON)
+option(USE_SQUASHFS "Transparent squashfs mounts for read-only olean archives" ON)
+
+if(USE_SQUASHFS MATCHES "ON")
+  set(CMAKE_C_FLAGS "-D LEAN_USE_SQUASHFS ${CMAKE_C_FLAGS}")
+endif()
 
 # development-specific options
 option(CHECK_OLEAN_VERSION "Only load .olean files compiled with the current version of Lean" OFF)
@@ -610,7 +615,7 @@ else()
     # Lake in the future as we won't use it in this stage
     set(USE_LAKE OFF)
   else()
-    set(GIT_SHA1 "")
+    set(GIT_SHA1 "" CACHE STRING "Override git hash (e.g., version tag)")
   endif()
 endif()
 configure_file("${LEAN_SOURCE_DIR}/githash.h.in" "${LEAN_BINARY_DIR}/githash.h")
@@ -733,9 +738,13 @@ else()
   add_subdirectory(library)
   set(LEAN_OBJS ${LEAN_OBJS} $<TARGET_OBJECTS:library>)
   add_subdirectory(library/constructions)
-  set(LEAN_OBJS ${LEAN_OBJS} $<TARGET_OBJECTS:constructions>)
+   set(LEAN_OBJS ${LEAN_OBJS} $<TARGET_OBJECTS:constructions>)
 
-  # leancpp without `initialize` (see `leaninitialize` above)
+   add_library(lake_squashfs OBJECT ${LEAN_SOURCE_DIR}/lake/Lake/Util/Squashfs.c)
+   target_include_directories(lake_squashfs PRIVATE ${LEAN_SOURCE_DIR}/include)
+   set(LEAN_OBJS ${LEAN_OBJS} $<TARGET_OBJECTS:lake_squashfs>)
+
+   # leancpp without `initialize` (see `leaninitialize` above)
   add_library(leancpp_1 STATIC ${LEAN_OBJS})
   set_target_properties(
     leancpp_1

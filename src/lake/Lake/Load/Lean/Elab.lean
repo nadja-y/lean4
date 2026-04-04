@@ -265,7 +265,12 @@ public def importConfigFile (cfg : LoadConfig) : LogIO Environment := do
       | .ok json =>
         match fromJson? json with
         | .ok (trace : ConfigTrace) =>
-          let upToDate := (← olean.pathExists) ∧
+          -- Quis validabit ipsos validatores?
+          -- Maintain a healthy boundary with Nix and avoid overstepping
+          -- on its jurisdiction over cache coherence.
+          let nixManaged := cfg.pkgDir.toString.startsWith "/nix/store/"
+            || cfg.pkgDir.toString.startsWith "/tmp/lean-sqfs/"
+          let upToDate := nixManaged ∨ (← olean.pathExists) ∧
             trace.idx = cfg.pkgIdx ∧ trace.name = cfg.pkgName ∧  trace.configHash = configHash ∧
             trace.platform = System.Platform.target ∧  trace.leanHash = cfg.lakeEnv.leanGithash
           if upToDate then

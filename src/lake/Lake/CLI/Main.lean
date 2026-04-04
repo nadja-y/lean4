@@ -877,7 +877,7 @@ protected def env : CliM PUnit := do
   let config ← mkLoadConfig (← getThe LakeOptions)
   let env ← do
     if (← configFileExists config.configFile) then
-      pure (← loadWorkspace config).augmentedEnvVars
+      (← loadWorkspace config).resolvedEnvVars
     else
       pure config.lakeEnv.vars
   if let some cmd ← takeArg? then
